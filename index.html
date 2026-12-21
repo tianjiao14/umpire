@@ -21,6 +21,10 @@
 
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
+        html, body {
+            overscroll-behavior-x: none;
+        }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
             background: #000;
@@ -564,7 +568,6 @@
                     <div class="mode-desc">逐场录入项目与选手名单，保存后隐藏锁定，双方就绪后揭晓开赛</div>
                 </div>
             </button>
-        </div>
             <button class="mode-btn" style="padding:14px 20px;" onclick="openManualHistory()">
                 <div class="mode-icon" style="font-size:28px;">🗂️</div>
                 <div>
@@ -590,7 +593,7 @@
         <div id="manual-history-list" style="display:flex; flex-direction:column; gap:10px; max-height:60dvh; overflow-y:auto;"></div>
         <div class="btn-row" style="margin-top:14px;">
             <button class="secondary-btn" style="background:#7f1d1d;" onclick="clearAllHistory()">🗑️ 清空全部</button>
-            <button class="secondary-btn" onclick="showScreen('manual-format-screen')">🔙 返回</button>
+            <button class="secondary-btn" onclick="showScreen(lastHistoryParent || 'manual-format-screen')">🔙 返回</button>
         </div>
     </div>
 </div>
@@ -628,8 +631,8 @@
             <div>
                 <label class="form-label">决胜方式（金球）</label>
                 <select id="ms-golden-point" class="form-select">
-                    <option value="0" selected>常规追分（净胜2分至封顶）</option>
-                    <option value="1">金球决胜（平分一球定胜）</option>
+                    <option value="0" selected>常规追分</option>
+                    <option value="1">金球决胜</option>
                 </select>
             </div>
         </div>
@@ -699,8 +702,8 @@
             <div>
                 <label class="form-label">决胜方式（金球）</label>
                 <select id="mt-golden-point" class="form-select">
-                    <option value="0" selected>常规追分（净胜2分至封顶）</option>
-                    <option value="1">金球决胜（平分一球定胜）</option>
+                    <option value="0" selected>常规追分</option>
+                    <option value="1">金球决胜</option>
                 </select>
             </div>
         </div>
@@ -766,7 +769,7 @@
 
         <div class="btn-row" style="margin-top:14px; flex-wrap:wrap;">
             <button class="primary-btn blue" onclick="openTeamScoresheetModal()">📋 导出团体计分表</button>
-            <button class="primary-btn" onclick="archiveAndFinishManualTeam()">✅ 结束并归档</button>
+            <button id="mt-finish-btn" class="primary-btn" onclick="archiveAndFinishManualTeam()">✅ 结束并归档</button>
             <button class="secondary-btn" onclick="exitManualTeamHub()">🔙 退出</button>
         </div>
     </div>
@@ -1098,7 +1101,22 @@ let manualTeam = {
 let currentScoresheetHtml = '';
 let currentScoresheetFilename = '标准计分表.html';
 
-// 统一屏幕切换
+// 统一屏幕切换 & 移动端侧滑/返回键拦截导航
+let currentScreenId = 'mode-screen';
+let lastHistoryParent = 'mode-screen';
+let historyGuardReady = false;
+
+function armHistoryGuard() {
+    if (!window.history || !window.history.pushState) return;
+    if (!historyGuardReady) {
+        history.replaceState({ __umpireSentinel: true }, '');
+        history.pushState({ __umpireActive: true, screen: currentScreenId }, '');
+        historyGuardReady = true;
+    } else if (!history.state || !history.state.__umpireActive) {
+        history.pushState({ __umpireActive: true, screen: currentScreenId }, '');
+    }
+}
+
 function showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
     document.getElementById('umpire-screen').style.display = 'none';
@@ -1111,7 +1129,78 @@ function showScreen(screenId) {
         const el = document.getElementById(screenId);
         if (el) el.classList.add('active');
     }
+    currentScreenId = screenId;
+    armHistoryGuard();
 }
+
+function closeTopVisibleModal() {
+    const isVisible = (id) => {
+        const el = document.getElementById(id);
+        return el && el.style.display && el.style.display !== 'none';
+    };
+    if (isVisible('scoresheet-modal')) {
+        closeScoresheetModal();
+        return true;
+    }
+    if (isVisible('lineup-modal')) {
+        document.getElementById('lineup-modal').style.display = 'none';
+        return true;
+    }
+    if (isVisible('walkover-modal')) {
+        document.getElementById('walkover-modal').style.display = 'none';
+        return true;
+    }
+    if (isVisible('result-overlay')) {
+        closeResultModal();
+        return true;
+    }
+    if (isVisible('break-overlay')) {
+        closeBreak();
+        return true;
+    }
+    return false;
+}
+
+function handleAppBackNavigation() {
+    // 1. 若当前有打开的弹窗，优先关闭弹窗
+    if (closeTopVisibleModal()) return;
+
+    // 2. 按页面层级返回上一级
+    switch (currentScreenId) {
+        case 'umpire-screen':
+            cancelPrep();
+            break;
+        case 'manual-team-hub-screen':
+            exitManualTeamHub();
+            break;
+        case 'manual-team-setup-screen':
+        case 'manual-single-screen':
+            showScreen('manual-format-screen');
+            break;
+        case 'manual-history-screen':
+            showScreen(lastHistoryParent || (state.mode === 'manual' ? 'manual-format-screen' : 'mode-screen'));
+            break;
+        case 'manual-format-screen':
+            showScreen('mode-screen');
+            break;
+        case 'match-list-screen':
+            showScreen('setup-screen');
+            break;
+        case 'setup-screen':
+            showScreen('mode-screen');
+            break;
+        case 'mode-screen':
+        default:
+            // 已在首页，阻止误滑直接退出网页
+            break;
+    }
+}
+
+window.addEventListener('popstate', () => {
+    handleAppBackNavigation();
+    // 重新压入守卫状态，确保下次左滑/右滑仍能拦截返回上一级
+    armHistoryGuard();
+});
 
 // 统一持久化
 function persistState() {
@@ -1246,27 +1335,22 @@ function bindSocketEvents(sock) {
         if (name) state.tournamentName = name;
     });
 
-    sock.on('tie_lineups_revealed', (data) => {
-        if (data.matchId === state.matchId) {
-            tieLineups.p1 = data.p1Full;
-            tieLineups.p2 = data.p2Full;
-            submittedSides = { 1: true, 2: true };
-            const modal = document.getElementById('lineup-modal');
-            if (modal) modal.style.display = 'none';
-            renderTeamTieUI();
-        }
+    sock.on('auto_submatch_blind_status', (data) => {
+        if (!manualTeam || !manualTeam.isAutoMode || String(data.matchId) !== String(manualTeam.matchId)) return;
+        const ps = data.pendingSub || {};
+        manualTeam.pending.event = ps.event || manualTeam.pending.event || '男单';
+        manualTeam.pending.side1Locked = !!ps.p1Locked;
+        manualTeam.pending.side2Locked = !!ps.p2Locked;
+        renderManualTeamHub();
     });
 
-    sock.on('tie_lineup_submitted_status', (data) => {
-        if (data.matchId === state.matchId) {
-            submittedSides[data.side] = true;
-            if (activeEditingSide === data.side) {
-                switchLineupSide(data.side);
-            } else {
-                const tabBtn = document.getElementById(`tab-u${data.side}`);
-                if (tabBtn) tabBtn.style.background = '#27ae60';
-            }
-        }
+    sock.on('auto_submatch_revealed', (data) => {
+        if (!manualTeam || !manualTeam.isAutoMode || String(data.matchId) !== String(manualTeam.matchId)) return;
+        const sm = data.subMatch;
+        if (!sm) return;
+        const p1Arr = Array.isArray(sm.p1Players) && sm.p1Players.length ? sm.p1Players : String(sm.p1 || '').split('/').map(s => s.trim()).filter(Boolean);
+        const p2Arr = Array.isArray(sm.p2Players) && sm.p2Players.length ? sm.p2Players : String(sm.p2 || '').split('/').map(s => s.trim()).filter(Boolean);
+        launchTeamSubMatch(data.subIdx + 1, sm.name || '男单', p1Arr, p2Arr, data.subIdx, true);
     });
 
     sock.on('sync_frozen_score', (frozenData) => {
@@ -1418,6 +1502,9 @@ function updateHistoryCountBadge() {
 }
 
 function openManualHistory() {
+    if (currentScreenId === 'mode-screen' || currentScreenId === 'manual-format-screen') {
+        lastHistoryParent = currentScreenId;
+    }
     historyFilter = 'all';
     renderHistoryList();
     showScreen('manual-history-screen');
@@ -1588,13 +1675,32 @@ function buildSingleHistoryPayload(detailsOverride) {
     };
 }
 
+function isAutoTeamMode() {
+    return !!(manualTeam && manualTeam.isAutoMode);
+}
+
 function archiveAndFinishManualTeam() {
+    const autoMode = isAutoTeamMode();
     if (manualTeam.matches.length === 0) {
-        alert('还没有已完赛的小场记录，无法归档。');
+        alert(autoMode ? '还没有已完赛的小场记录，无法提交整场团体赛。' : '还没有已完赛的小场记录，无法归档。');
         return;
     }
     const [w1, w2] = getManualTeamWins();
-    if (!confirm(`确定结束团体赛【${manualTeam.unit1} ${w1}:${w2} ${manualTeam.unit2}】并归档到历史记录吗？`)) return;
+    const promptMsg = autoMode
+        ? `确定提交整场团体赛【${manualTeam.unit1} ${w1}:${w2} ${manualTeam.unit2}】至记录台吗？（同时自动归档到本地历史记录）`
+        : `确定结束团体赛【${manualTeam.unit1} ${w1}:${w2} ${manualTeam.unit2}】并归档到历史记录吗？`;
+    if (!confirm(promptMsg)) return;
+
+    if (autoMode) {
+        safeEmit('finish_match', {
+            id: manualTeam.matchId,
+            court: state.court,
+            details: `${w1}:${w2}`,
+            setScore1: w1,
+            setScore2: w2,
+            isTeamEventEnd: true
+        });
+    }
     addHistoryRecord({
         kind: 'team',
         tournamentName: manualTeam.tournamentName || '羽毛球团体赛',
@@ -1616,8 +1722,19 @@ function archiveAndFinishManualTeam() {
         activeSubIdx: -1
     };
     try { localStorage.removeItem(STORAGE_KEY_MANUAL_TEAM); } catch (e) {}
-    alert('✅ 团体赛已成功归档到历史比赛记录！');
-    openManualHistory();
+    if (autoMode) {
+        clearSavedMatch();
+        state.isLive = false;
+        state.isStarted = false;
+        state.matchId = null;
+        state.teamTie = null;
+        alert('✅ 整场团体赛已提交至记录台，并已归档到本地历史记录！');
+        showScreen('match-list-screen');
+        if (state.court > 0) safeEmit('join_court', state.court);
+    } else {
+        alert('✅ 团体赛已成功归档到历史比赛记录！');
+        openManualHistory();
+    }
 }
 
 function enterManualMode() {
@@ -1738,6 +1855,7 @@ function createManualTeamTie() {
 }
 
 function persistManualTeam() {
+    if (isAutoTeamMode()) return;
     try { localStorage.setItem(STORAGE_KEY_MANUAL_TEAM, JSON.stringify(manualTeam)); } catch (e) {}
 }
 
@@ -1759,7 +1877,11 @@ function selectManualTeamEvent(ev) {
         manualTeam.pending.side2Players = [];
     }
     manualTeam.pending.event = ev;
-    persistManualTeam();
+    if (isAutoTeamMode()) {
+        safeEmit('set_auto_submatch_event', { matchId: manualTeam.matchId, event: ev });
+    } else {
+        persistManualTeam();
+    }
     renderManualTeamHub();
 }
 
@@ -1769,14 +1891,19 @@ function renderManualTeamHub() {
     const [w1, w2] = getManualTeamWins();
     document.getElementById('mt-hub-score').innerText = `${w1} : ${w2}`;
 
+    const modePrefix = isAutoTeamMode() ? '联机团体赛 · ' : '';
     const statusEl = document.getElementById('mt-hub-status');
     if (manualTeam.tieFormat > 0) {
         const thresh = Math.ceil(manualTeam.tieFormat / 2);
-        if (w1 >= thresh) statusEl.innerHTML = `<span style="color:#34d399; font-weight:bold;">🏆 ${escapeHtml(manualTeam.unit1)} 已达胜场 (${w1}:${w2})，可继续加赛或导出计分表</span>`;
-        else if (w2 >= thresh) statusEl.innerHTML = `<span style="color:#34d399; font-weight:bold;">🏆 ${escapeHtml(manualTeam.unit2)} 已达胜场 (${w1}:${w2})，可继续加赛或导出计分表</span>`;
-        else statusEl.innerText = `${manualTeam.tieFormat}场${thresh}胜制 · 单项${manualTeam.subFormat}局${Math.ceil(manualTeam.subFormat / 2)}胜 · ${getRulesText(manualTeam.pointSystem, manualTeam.goldenPoint)}`;
+        if (w1 >= thresh) statusEl.innerHTML = `<span style="color:#34d399; font-weight:bold;">🏆 ${escapeHtml(manualTeam.unit1)} 已达胜场 (${w1}:${w2})，可继续加赛或${isAutoTeamMode() ? '提交整场团体赛' : '导出计分表'}</span>`;
+        else if (w2 >= thresh) statusEl.innerHTML = `<span style="color:#34d399; font-weight:bold;">🏆 ${escapeHtml(manualTeam.unit2)} 已达胜场 (${w1}:${w2})，可继续加赛或${isAutoTeamMode() ? '提交整场团体赛' : '导出计分表'}</span>`;
+        else statusEl.innerText = `${modePrefix}${manualTeam.tieFormat}场${thresh}胜制 · 单项${manualTeam.subFormat}局${Math.ceil(manualTeam.subFormat / 2)}胜 · ${getRulesText(manualTeam.pointSystem, manualTeam.goldenPoint)}`;
     } else {
-        statusEl.innerText = `自由场次 · 单项${manualTeam.subFormat}局${Math.ceil(manualTeam.subFormat / 2)}胜 · ${getRulesText(manualTeam.pointSystem, manualTeam.goldenPoint)}`;
+        statusEl.innerText = `${modePrefix}自由场次 · 单项${manualTeam.subFormat}局${Math.ceil(manualTeam.subFormat / 2)}胜 · ${getRulesText(manualTeam.pointSystem, manualTeam.goldenPoint)}`;
+    }
+    const finishBtn = document.getElementById('mt-finish-btn');
+    if (finishBtn) {
+        finishBtn.innerText = isAutoTeamMode() ? '🏆 提交整场团体赛' : '✅ 结束并归档';
     }
 
     // 渲染已完赛列表
@@ -1831,11 +1958,23 @@ function renderBlindCard(side, unitName, isDoubles, isLocked) {
         return;
     }
 
+    const roster = isAutoTeamMode() ? (side === 1 ? currentRosters.u1 : currentRosters.u2) : [];
+    const listId = `mt-roster-list-${side}`;
+    const datalistHtml = (roster && roster.length > 0)
+        ? `<datalist id="${listId}">${roster.map(n => `<option value="${escapeHtml(String(n).split(/[\(（]/)[0].trim())}"></option>`).join('')}</datalist>`
+        : '';
+    const listAttr = (roster && roster.length > 0) ? `list="${listId}"` : '';
+    const rosterHint = (roster && roster.length > 0)
+        ? `<div style="font-size:11px; color:#9ca3af;">可选名单（点击输入框或直接输入）</div>`
+        : '';
+
     card.className = 'blind-card';
     card.innerHTML = `
         <div style="font-weight:800; color:${color}; font-size:14px;">${escapeHtml(unitName)} 选手录入</div>
-        <input type="text" id="mt-in-${side}-1" class="form-input" placeholder="${isDoubles ? '选手1姓名' : '选手姓名'}" style="padding:9px 10px; font-size:14px;" autocomplete="off">
-        ${isDoubles ? `<input type="text" id="mt-in-${side}-2" class="form-input" placeholder="选手2姓名" style="padding:9px 10px; font-size:14px;" autocomplete="off">` : ''}
+        ${rosterHint}
+        ${datalistHtml}
+        <input type="text" id="mt-in-${side}-1" ${listAttr} class="form-input" placeholder="${isDoubles ? '选手1姓名' : '选手姓名'}" style="padding:9px 10px; font-size:14px;" autocomplete="off">
+        ${isDoubles ? `<input type="text" id="mt-in-${side}-2" ${listAttr} class="form-input" placeholder="选手2姓名" style="padding:9px 10px; font-size:14px;" autocomplete="off">` : ''}
         <button type="button" class="primary-btn" style="margin-top:4px; padding:10px; font-size:14px; background:${side === 1 ? '#b91c1c' : '#1d4ed8'};" onclick="lockManualTeamSide(${side})">🔒 保存并隐藏锁定</button>
     `;
 }
@@ -1856,7 +1995,17 @@ function lockManualTeamSide(side) {
         manualTeam.pending.side2Players = players;
         manualTeam.pending.side2Locked = true;
     }
-    persistManualTeam();
+    if (isAutoTeamMode()) {
+        safeEmit('submit_auto_submatch_blind_lineup', {
+            matchId: manualTeam.matchId,
+            subIdx: manualTeam.matches.length,
+            event: manualTeam.pending.event,
+            side,
+            players
+        });
+    } else {
+        persistManualTeam();
+    }
     renderManualTeamHub();
 }
 
@@ -1867,26 +2016,28 @@ function resetCurrentManualLineup() {
     manualTeam.pending.side2Locked = false;
     manualTeam.pending.side1Players = [];
     manualTeam.pending.side2Players = [];
-    persistManualTeam();
+    if (isAutoTeamMode()) {
+        safeEmit('reset_auto_submatch_lineup', {
+            matchId: manualTeam.matchId,
+            subIdx: manualTeam.matches.length
+        });
+    } else {
+        persistManualTeam();
+    }
     renderManualTeamHub();
 }
 
-function revealAndStartManualSubMatch() {
-    if (!manualTeam.pending.side1Locked || !manualTeam.pending.side2Locked) return;
-
-    const matchNum = manualTeam.matches.length + 1;
-    const ev = manualTeam.pending.event;
+function launchTeamSubMatch(matchNum, ev, p1Arr, p2Arr, subIdx, autoMode) {
     const doubles = isDoubleEvent(ev);
-    const p1Arr = [...manualTeam.pending.side1Players];
-    const p2Arr = [...manualTeam.pending.side2Players];
-
+    const keepCourt = state.court;
     state = createDefaultState();
-    state.mode = 'manual';
+    state.mode = autoMode ? 'auto' : 'manual';
+    state.court = keepCourt;
     state.tournamentName = manualTeam.tournamentName;
-    state.courtLabel = manualTeam.courtLabel;
-    state.matchId = `manual_t_${Date.now()}_${matchNum}`;
+    state.courtLabel = manualTeam.courtLabel || (keepCourt > 0 ? `${keepCourt}号场` : '');
+    state.matchId = autoMode ? manualTeam.matchId : `manual_t_${Date.now()}_${matchNum}`;
     state.eventType = ev;
-    state.matchTitle = `第${matchNum}场 ${ev}${manualTeam.courtLabel ? ' · ' + manualTeam.courtLabel : ''}`;
+    state.matchTitle = `第${matchNum}场 ${ev}${state.courtLabel ? ' · ' + state.courtLabel : ''}`;
     state.sportType = 'badminton';
     state.format = manualTeam.subFormat;
     state.pointSystem = manualTeam.pointSystem || 21;
@@ -1895,12 +2046,11 @@ function revealAndStartManualSubMatch() {
     state.isLive = true;
     state.isStarted = false;
     state.startTime = formatNowDate();
-    state.p1 = { players: doubles ? p1Arr : [p1Arr[0], ''], unit: manualTeam.unit1, score: 0, sets: 0, pos: 0 };
-    state.p2 = { players: doubles ? p2Arr : [p2Arr[0], ''], unit: manualTeam.unit2, score: 0, sets: 0, pos: 0 };
+    state.p1 = { players: doubles ? p1Arr : [p1Arr[0] || '', ''], unit: manualTeam.unit1, score: 0, sets: 0, pos: 0 };
+    state.p2 = { players: doubles ? p2Arr : [p2Arr[0] || '', ''], unit: manualTeam.unit2, score: 0, sets: 0, pos: 0 };
     state.pointLog = [[]];
-    state.teamTie = { isManualTeam: true, matchNum };
+    state.teamTie = { isManualTeam: !autoMode, isAutoTeam: autoMode, matchNum, subIdx };
 
-    // 揭晓弹框先让双方确认名字
     activateScoringModule('badminton');
     showPrepBanner();
     showScreen('umpire-screen');
@@ -1915,7 +2065,33 @@ function revealAndStartManualSubMatch() {
     );
 }
 
+function revealAndStartManualSubMatch() {
+    if (!manualTeam.pending.side1Locked || !manualTeam.pending.side2Locked) return;
+    if (isAutoTeamMode()) {
+        safeEmit('reveal_auto_submatch', {
+            matchId: manualTeam.matchId,
+            subIdx: manualTeam.matches.length
+        });
+        return;
+    }
+
+    const matchNum = manualTeam.matches.length + 1;
+    const ev = manualTeam.pending.event;
+    const p1Arr = [...manualTeam.pending.side1Players];
+    const p2Arr = [...manualTeam.pending.side2Players];
+    launchTeamSubMatch(matchNum, ev, p1Arr, p2Arr, matchNum - 1, false);
+}
+
 function exitManualTeamHub() {
+    if (isAutoTeamMode()) {
+        if (!confirm('返回场地待赛列表？（已完赛小场与锁定状态已同步至服务端）')) return;
+        state.isLive = false;
+        state.isStarted = false;
+        state.matchId = null;
+        showScreen('match-list-screen');
+        if (state.court > 0) safeEmit('join_court', state.court);
+        return;
+    }
     if (!confirm('退出当前团体赛？（已保存的进度下次进入团体赛可恢复）')) return;
     showScreen('manual-format-screen');
 }
@@ -2197,8 +2373,9 @@ function renderMatchList(queue) {
                 alert(`🏅 本场比赛已结束\n\n${displayP1}  ${match.finalScore || ''}  ${displayP2}\n\n详情：${details}`);
                 return;
             }
+            const isTeamItem = match.sportType === 'badminton_team' || (match.title && match.title.includes('团体'));
             loadMatch(match);
-            showScreen('umpire-screen');
+            if (!isTeamItem) showScreen('umpire-screen');
         };
         container.appendChild(div);
     });
@@ -2248,13 +2425,56 @@ function loadMatch(data) {
     state.p1.players = state.isDoubles ? data.p1.replace(/[\(（].*?[\)）]/g, '').split('/').map(s => s.trim()) : [data.p1.replace(/[\(（].*?[\)）]/g, '').trim(), ''];
     state.p2.players = state.isDoubles ? data.p2.replace(/[\(（].*?[\)）]/g, '').split('/').map(s => s.trim()) : [data.p2.replace(/[\(（].*?[\)）]/g, '').trim(), ''];
 
-    if (state.sportType === 'badminton_team') {
-        const order = data.teamOrder || [];
-        state.teamTie = { order, scores: new Array(order.length).fill(null), currentSubIndex: -1 };
-    } else {
-        state.teamTie = null;
+    if (isTeamEvent) {
+        const finishedMatches = (data.subMatches || [])
+            .filter(sm => sm && sm.status === 'finished')
+            .map((sm, idx) => ({
+                matchNum: idx + 1,
+                event: sm.name || '男单',
+                unit1: state.p1.unit,
+                unit2: state.p2.unit,
+                p1Players: Array.isArray(sm.p1Players) && sm.p1Players.length ? sm.p1Players : String(sm.p1 || '').split('/').map(s => s.trim()).filter(Boolean),
+                p2Players: Array.isArray(sm.p2Players) && sm.p2Players.length ? sm.p2Players : String(sm.p2 || '').split('/').map(s => s.trim()).filter(Boolean),
+                sets1: parseInt(sm.p1Sets, 10) || 0,
+                sets2: parseInt(sm.p2Sets, 10) || 0,
+                setHistory: [],
+                pointLog: [],
+                details: sm.details || '',
+                format: state.format,
+                pointSystem: state.pointSystem,
+                goldenPoint: state.goldenPoint,
+                startTime: '',
+                finishTime: ''
+            }));
+        const ps = data.pendingSub || {};
+        manualTeam = {
+            isAutoMode: true,
+            matchId: data.id,
+            tournamentName: state.tournamentName || data.title || '羽毛球团体赛',
+            courtLabel: state.court > 0 ? `${state.court}号场` : '',
+            tieFormat: parseInt(data.tieFormat, 10) || 0,
+            subFormat: state.format,
+            pointSystem: state.pointSystem,
+            goldenPoint: state.goldenPoint,
+            unit1: state.p1.unit,
+            unit2: state.p2.unit,
+            matches: finishedMatches,
+            pending: {
+                event: ps.event || '男单',
+                side1Locked: !!ps.p1Locked,
+                side2Locked: !!ps.p2Locked,
+                side1Players: [],
+                side2Players: []
+            },
+            activeSubIdx: -1
+        };
+        state.sportType = 'badminton_team';
+        renderManualTeamHub();
+        showScreen('manual-team-hub-screen');
+        return;
     }
 
+    state.teamTie = null;
     activateScoringModule(state.sportType);
     showPrepBanner();
     updateUI();
@@ -2659,12 +2879,23 @@ function handleGlobalSubmit(e) {
             return isP1Win ? `${p[0]}:${p[1]}` : `${p[1]}:${p[0]}`;
         }).join('  ');
 
-    // 分支 A：手动模式 - 团体赛小场完赛
-    if (state.mode === 'manual' && state.teamTie && state.teamTie.isManualTeam) {
+    // 分支 A：手动 / 联机模式 - 团体赛小场完赛（统一返回团体赛盲填对阵台）
+    if (state.teamTie && (state.teamTie.isManualTeam || state.teamTie.isAutoTeam)) {
+        const isAutoSub = !!state.teamTie.isAutoTeam;
+        const subIdx = state.teamTie.subIdx !== undefined ? state.teamTie.subIdx : (state.teamTie.matchNum - 1);
         showResultModal(
             `🏆 第 ${state.teamTie.matchNum} 场成绩确认`,
             `${winnerName} 胜 ${details}\n\n确认记录并返回团体赛台录入下一场吗？`,
             () => {
+                if (isAutoSub) {
+                    safeEmit('update_score', {
+                        id: manualTeam.matchId,
+                        court: state.court,
+                        subMatchIndex: subIdx,
+                        subMatchScore: `${state.p1.sets}:${state.p2.sets}`,
+                        details
+                    });
+                }
                 manualTeam.matches.push({
                     matchNum: state.teamTie.matchNum,
                     event: state.eventType,
@@ -2832,6 +3063,17 @@ function cancelPrep() {
         return;
     }
 
+    if (state.teamTie && state.teamTie.isAutoTeam) {
+        if (state.isStarted && !confirm('当前小场正在进行中，确定返回联机团体赛台吗？')) return;
+        clearSavedMatch();
+        state.isLive = false;
+        state.isStarted = false;
+        state.teamTie = null;
+        renderManualTeamHub();
+        showScreen('manual-team-hub-screen');
+        return;
+    }
+
     if (state.teamTie && state.sportType === 'badminton') {
         state.sportType = 'badminton_team';
         state.p1.score = 0; state.p2.score = 0;
@@ -2962,7 +3204,18 @@ function confirmWalkover() {
         state.p1.sets = finalSets1;
         state.p2.sets = finalSets2;
 
-        if (state.mode === 'manual' && state.teamTie && state.teamTie.isManualTeam) {
+        if (state.teamTie && (state.teamTie.isManualTeam || state.teamTie.isAutoTeam)) {
+            const isAutoSub = !!state.teamTie.isAutoTeam;
+            const subIdx = state.teamTie.subIdx !== undefined ? state.teamTie.subIdx : (state.teamTie.matchNum - 1);
+            if (isAutoSub) {
+                safeEmit('update_score', {
+                    id: manualTeam.matchId,
+                    court: state.court,
+                    subMatchIndex: subIdx,
+                    subMatchScore: `${finalSets1}:${finalSets2}`,
+                    details
+                });
+            }
             manualTeam.matches.push({
                 matchNum: state.teamTie.matchNum, event: state.eventType,
                 unit1: state.p1.unit, unit2: state.p2.unit,
@@ -2974,6 +3227,10 @@ function confirmWalkover() {
             manualTeam.pending = { event: '男单', side1Locked: false, side2Locked: false, side1Players: [], side2Players: [] };
             persistManualTeam();
             clearSavedMatch();
+            state.isLive = false;
+            state.isStarted = false;
+            state.matchId = null;
+            state.teamTie = null;
             renderManualTeamHub();
             showScreen('manual-team-hub-screen');
             return;
@@ -3298,6 +3555,7 @@ function downloadScoresheetHtml() {
 
 // ==================== 10. 启动与断点恢复 ====================
 window.addEventListener('load', async () => {
+    armHistoryGuard();
     updateHistoryCountBadge();
     if (tournamentCode) document.getElementById('auto-code-input').value = tournamentCode;
 
